@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>আমার হিসাব</title>
+<style>
+*{box-sizing:border-box}
+body{font-family:"Hind Siliguri","Noto Sans Bengali",sans-serif;background:#fff;color:#000;margin:0 auto;max-width:520px;padding:16px}
+h1{font-size:1.1rem;margin:0}
+h2{font-size:1rem;margin:24px 0 4px;border-bottom:2px solid #000}
+#cash{font-size:2.6rem;font-weight:700;border-bottom:4px double #000;margin-bottom:16px}
+input,select,button{font:inherit;color:#000;background:#fff;border:1px solid #000;border-radius:0;padding:10px;width:100%;margin-bottom:8px}
+button{cursor:pointer}
+.main{background:#000;color:#fff;font-weight:700}
+.row{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid #000}
+.row b{white-space:nowrap}
+.row button{width:auto;margin:0;padding:2px 8px}
+small{display:block}
+</style>
+</head>
+<body>
+<h1>হাতে আছে</h1>
+<div id="cash"></div>
+<small id="status"></small>
+<form id="login" hidden>
+<input id="pin" type="password" placeholder="আপনার পাসওয়ার্ড" autocomplete="current-password">
+<button class="main">সিঙ্ক চালু করুন</button>
+</form>
+
+<form id="f">
+<select id="type">
+<option value="expense">খরচ করলাম</option>
+<option value="gave">কাউকে দিলাম</option>
+<option value="took">কারো কাছ থেকে নিলাম</option>
+<option value="income">আয় / জমা</option>
+<option value="note">শুধু নোট (টাকা যোগ-বিয়োগ হবে না)</option>
+</select>
+<input id="person" list="people" placeholder="কার সাথে (যেমন: স্ত্রী)">
+<datalist id="people"></datalist>
+<input id="amount" type="number" inputmode="decimal" min="0" step="any" placeholder="কত টাকা">
+<input id="note" placeholder="নোট (কেন, কী জন্য)">
+<input id="date" type="date">
+<button class="main">হিসাব রাখুন</button>
+</form>
+
+<h2>কার কাছে পাবো, কাকে দিতে হবে</h2>
+<div id="dues"></div>
+
+<h2>সব লেনদেন</h2>
+<input id="search" placeholder="নাম বা নোট দিয়ে খুঁজুন">
+<div id="list"></div>
+
+<h2>ব্যাকআপ</h2>
+<button id="exp">ব্যাকআপ ডাউনলোড</button>
+<label>ব্যাকআপ ফেরত আনুন<input id="imp" type="file" accept=".json"></label>
+
+<script>
+const KEY='hisab-v1', $=id=>document.getElementById(id);
+const names={expense:'খরচ',gave:'দিলাম',took:'নিলাম',income:'আয়',note:'নোট'};
+let data=[];
+try{data=JSON.parse(localStorage.getItem(KEY))||[]}catch(e){alert('সেভ করা হিসাব পড়া যায়নি। নতুন কিছু লেখার আগে ব্যাকআপ থেকে ফেরত আনুন।')}
+const tk=n=>'৳ '+n.toLocaleString('bn-BD');
+const today=()=>new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
+function save(){try{localStorage.setItem(KEY,JSON.stringify(data))}catch(e){alert('সেভ হয়নি')}}
+function el(tag,text){const e=document.createElement(tag);e.textContent=text;return e}
+function row(left,sub,right){
+  const d=el('div',''),l=el('span',left);d.className='row';
+  if(sub)l.append(el('small',sub));
+  d.append(l,el('b',right));return d;
+}
+function draw(){
+  let cash=0;const dues={};
+  for(const t of data.filter(t=>!t.del)){
+    const a=t.amount;
+    if(t.type==='income'||t.type==='took')cash+=a;
+    if(t.type==='expense'||t.type==='gave')cash-=a;
+    if(t.person&&(t.type==='gave'||t.type==='took'))
+      dues[t.person]=(dues[t.person]||0)+(t.type==='gave'?a:-a);
+  }
+  $('cash').textContent=tk(cash);
+  const open=Object.entries(dues).filter(([,v])=>Math.abs(v)>0.001);
+  $('dues').replaceChildren(...open.map(([p,v])=>row(p,v>0?'আমি পাবো':'আমাকে দিতে হবে',tk(Math.abs(v)))));
+  if(!open.length)$('dues').textContent='কোনো বাকি নেই';
+  $('people').replaceChildren(...[...new Set(data.filter(t=>!t.del).map(t=>t.person).filter(Boolean))].map(p=>new Option(p)));
+  const q=$('search').value.trim().toLowerCase();
+  const shown=data.filter(t=>!t.del&&(t.person+' '+t.note).toLowerCase().includes(q)).sort((a,b)=>b.date.localeCompare(a.date)||b.id-a.id);
+  $('list').replaceChildren(...shown.map(t=>{
+    const r=row([names[t.type],t.person].filter(Boolean).join(': '),[t.date,t.note].filter(Boolean).join(', '),t.type==='note'&&!t.amount?'':tk(t.amount));
+    const x=el('button','মুছুন');
+    x.onclick=()=>{if(confirm('এই লেনদেন মুছবেন?')){t.del=true;save();draw();sync()}};
+    r.append(x);return r;
+  }));
+}
+$('f').onsubmit=e=>{
+  e.preventDefault();
+  const type=$('type').value,person=$('person').value.trim(),note=$('note').value.trim(),amount=Number($('amount').value);
+  if(type!=='note'&&!(amount>0))return alert('টাকার পরিমাণ লিখুন');
+  if((type==='gave'||type==='took')&&!person)return alert('কার সাথে, সেই নাম লিখুন');
+  if(type==='note'&&!note)return alert('নোট লিখুন');
+  data.push({id:Date.now(),type,person,amount,note,date:$('date').value||today()});
+  save();$('person').value=$('amount').value=$('note').value='';draw();sync();
+};
+$('search').oninput=draw;
+$('exp').onclick=()=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));
+  a.download='hisab-'+today()+'.json';a.click();
+};
+$('imp').onchange=async e=>{
+  try{
+    const d=JSON.parse(await e.target.files[0].text());
+    if(!Array.isArray(d)||!d.every(t=>names[t.type]&&Number.isFinite(t.id)&&typeof t.amount==='number'&&typeof t.date==='string'))throw 0;
+    if(confirm('ব্যাকআপের লেনদেনগুলো যোগ করবেন?')){merge(d);save();draw();sync()}
+  }catch(err){alert('ফাইলটা ঠিক নয়')}
+  e.target.value='';
+};
+function merge(items){
+  const m=new Map(data.map(t=>[t.id,t]));
+  for(const t of items){const old=m.get(t.id);m.set(t.id,{...t,del:!!(t.del||(old&&old.del))})}
+  data=[...m.values()];
+}
+let pin='';try{pin=localStorage.getItem(KEY+'-pin')||''}catch(e){}
+let busy=false,again=false;
+async function sync(){
+  $('login').hidden=!!pin;
+  if(!pin)return void($('status').textContent='সিঙ্ক বন্ধ, হিসাব শুধু এই ফোনে');
+  if(busy)return void(again=true);
+  busy=true;$('status').textContent='সিঙ্ক হচ্ছে…';
+  try{
+    const r=await fetch('/api/data',{method:'POST',headers:{'Content-Type':'application/json','x-pin':encodeURIComponent(pin)},body:JSON.stringify(data)});
+    if(r.status===401){pin='';$('login').hidden=false;$('status').textContent='পাসওয়ার্ড ভুল';}
+    else if(!r.ok)throw 0;
+    else{merge(await r.json());save();draw();$('status').textContent='Neon-এ সেভ হয়েছে';}
+  }catch(e){$('status').textContent='সিঙ্ক হয়নি, ফোনে সেভ আছে'}
+  busy=false;if(again){again=false;sync()}
+}
+$('login').onsubmit=e=>{
+  e.preventDefault();pin=$('pin').value;$('pin').value='';
+  try{localStorage.setItem(KEY+'-pin',pin)}catch(err){}
+  sync();
+};
+window.addEventListener('online',sync);
+$('date').value=today();draw();sync();
+</script>
+</body>
+</html>
